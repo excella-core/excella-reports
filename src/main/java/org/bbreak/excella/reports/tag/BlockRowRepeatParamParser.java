@@ -40,6 +40,7 @@ import org.bbreak.excella.core.util.PoiUtil;
 import org.bbreak.excella.core.util.TagUtil;
 import org.bbreak.excella.reports.model.ParamInfo;
 import org.bbreak.excella.reports.model.ParsedReportInfo;
+import org.bbreak.excella.reports.processor.BlockShiftContext;
 import org.bbreak.excella.reports.processor.ReportsParserInfo;
 import org.bbreak.excella.reports.util.ReportsUtil;
 
@@ -260,12 +261,12 @@ public class BlockRowRepeatParamParser extends ReportsTagParser<Object[]> {
                     blockStartRowIndex = blockEndRowIndex + 1;
                     blockEndRowIndex = blockStartRowIndex + rowlen - 1;
 
-                    CellRangeAddress rangeAddress = new CellRangeAddress( blockStartRowIndex, blockEndRowIndex, blockStartColIndex, PoiUtil.getLastColNum( sheet));
-                    PoiUtil.insertRangeDown( sheet, rangeAddress);
+                    BlockShiftContext.insertRangeDown( reportsParserInfo.getBlockShiftContext(), sheet, blockStartRowIndex, blockEndRowIndex, blockStartColIndex);
 
                     if ( log.isDebugEnabled()) {
                         log.debug( "テンプレート挿入");
-                        log.debug( "挿入範囲 : " + blockStartRowIndex + ":" + (blockStartRowIndex + rowlen - 1) + ":" + blockStartColIndex + ":" + PoiUtil.getLastColNum( sheet));
+                        log.debug( "挿入範囲 : " + blockStartRowIndex + ":" + (blockStartRowIndex + rowlen - 1) + ":" + blockStartColIndex + ":"
+                                + BlockShiftContext.getVerticalShiftLastCol( reportsParserInfo.getBlockShiftContext(), PoiUtil.getLastColNum( sheet)));
                     }
 
                     // ■結合セルの設定
@@ -436,13 +437,14 @@ public class BlockRowRepeatParamParser extends ReportsTagParser<Object[]> {
 
                         // Rの場合はタグ位置以降にもセルを挿入
                         if ( parser instanceof RowRepeatParamParser && result.getRowIndex() > result.getDefaultRowIndex()) {
-                            CellRangeAddress rearRangeAddress = new CellRangeAddress( blockEndRowIndex + 1, blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex()), result
-                                .getDefaultColumnIndex() + 1, PoiUtil.getLastColNum( sheet));
-                            PoiUtil.insertRangeDown( sheet, rearRangeAddress);
+                            int rearFirstRow = blockEndRowIndex + 1;
+                            int rearLastRow = blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex());
+                            int rearFirstCol = result.getDefaultColumnIndex() + 1;
+                            BlockShiftContext.insertRangeDown( reportsParserInfo.getBlockShiftContext(), sheet, rearFirstRow, rearLastRow, rearFirstCol);
                             if ( log.isDebugEnabled()) {
                                 log.debug( "***縦補正***");
-                                log.debug( "挿入範囲2 : " + (blockEndRowIndex + 1) + ":" + (blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex())) + ":"
-                                        + (result.getDefaultColumnIndex() + 1) + ":" + PoiUtil.getLastColNum( sheet));
+                                log.debug( "挿入範囲2 : " + rearFirstRow + ":" + rearLastRow + ":" + rearFirstCol + ":"
+                                        + BlockShiftContext.getVerticalShiftLastCol( reportsParserInfo.getBlockShiftContext(), PoiUtil.getLastColNum( sheet)));
                             }
                         }
 

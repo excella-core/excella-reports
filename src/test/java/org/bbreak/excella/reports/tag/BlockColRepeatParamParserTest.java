@@ -33,9 +33,15 @@ import java.util.Date;
 import java.util.List;
 
 import org.apache.poi.EncryptedDocumentException;
+import org.apache.poi.hssf.usermodel.HSSFWorkbook;
+import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.bbreak.excella.core.exception.ParseException;
 import org.bbreak.excella.core.util.PoiUtil;
 import org.bbreak.excella.reports.ReportsTestUtil;
@@ -681,42 +687,6 @@ public class BlockColRepeatParamParserTest extends ReportsWorkbookTest {
         
         checkSheet( "sheet24", sheet24, true);
     }
-
-    @Test
-    public void testNestedBlockRowShiftsCellsBelowBlockOnce() throws ParseException, IOException {
-        try ( InputStream templateStream = getClass().getResourceAsStream( "BlockColRepeatParamParser_issue66" + getSuffix());
-                Workbook workbook = WorkbookFactory.create( templateStream);
-                InputStream expectedStream = getClass().getResourceAsStream( "BlockColRepeatParamParser_issue66_expected" + getSuffix());
-                Workbook expectedWorkbook = WorkbookFactory.create( expectedStream)) {
-            Sheet sheet = workbook.getSheet( "nested-block-row");
-
-            ParamInfo firstItem = new ParamInfo();
-            firstItem.addParam( SingleParamParser.DEFAULT_TAG, "text", "item1");
-            ParamInfo secondItem = new ParamInfo();
-            secondItem.addParam( SingleParamParser.DEFAULT_TAG, "text", "item2");
-            ParamInfo thirdItem = new ParamInfo();
-            thirdItem.addParam( SingleParamParser.DEFAULT_TAG, "text", "item3");
-
-            ParamInfo block = new ParamInfo();
-            block.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", new ParamInfo[] {firstItem, secondItem, thirdItem});
-            ParamInfo paramInfo = new ParamInfo();
-            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "blocks", new ParamInfo[] {block});
-
-            ReportBook reportBook = new ReportBook( "", "test", new ConvertConfiguration[] {});
-            reportBook.addReportSheet( new ReportSheet( "nested-block-row"));
-            ReportsParserInfo reportsParserInfo = new ReportsParserInfo();
-            reportsParserInfo.setReportParsers( new ArrayList<ReportsTagParser<?>>( ReportCreateHelper.createDefaultParsers().values()));
-            reportsParserInfo.setReportBook( reportBook);
-            reportsParserInfo.setParamInfo( paramInfo);
-
-            new BlockColRepeatParamParser().parse( sheet, sheet.getRow( 0).getCell( 0), reportsParserInfo);
-
-            assertEquals( "Right-side shift inserted extra rows", 8, sheet.getLastRowNum());
-            assertEquals( "Right-side value is not aligned below the expanded block", "RIGHT", sheet.getRow( 8).getCell( 3).getStringCellValue());
-            assertEquals( "Right-side row height changed", 37f, sheet.getRow( 8).getHeightInPoints(), 0.01f);
-            checkSheet( expectedWorkbook, "nested-block-row", sheet, true);
-        }
-    }
     
     
     /**
@@ -823,6 +793,512 @@ public class BlockColRepeatParamParserTest extends ReportsWorkbookTest {
         Workbook expectedWorkbook = WorkbookFactory.create( //
             getClass().getResourceAsStream( "BlockColRepeatParamParser_formulas_expected" + getSuffix()));
         checkSheet( expectedWorkbook, "issue-57", sheet, true);
+    }
+
+    @Test
+    public void testNestedBlockRowShiftsCellsBelowBlockOnce() throws ParseException, IOException {
+        try ( InputStream templateStream = getClass().getResourceAsStream( "BlockColRepeatParamParser_issue66" + getSuffix());
+                Workbook workbook = WorkbookFactory.create( templateStream);
+                InputStream expectedStream = getClass().getResourceAsStream( "BlockColRepeatParamParser_issue66_expected" + getSuffix());
+                Workbook expectedWorkbook = WorkbookFactory.create( expectedStream)) {
+            Sheet sheet = workbook.getSheet( "nested-block-row");
+            float baseRowHeight = ".xls".equals( getSuffix()) ? 12.75f : 15f;
+
+            ParamInfo firstItem = new ParamInfo();
+            firstItem.addParam( SingleParamParser.DEFAULT_TAG, "text", "item1");
+            ParamInfo secondItem = new ParamInfo();
+            secondItem.addParam( SingleParamParser.DEFAULT_TAG, "text", "item2");
+            ParamInfo thirdItem = new ParamInfo();
+            thirdItem.addParam( SingleParamParser.DEFAULT_TAG, "text", "item3");
+
+            ParamInfo block = new ParamInfo();
+            block.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", new ParamInfo[] {firstItem, secondItem, thirdItem});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "blocks", new ParamInfo[] {block});
+
+            new BlockColRepeatParamParser().parse( sheet, sheet.getRow( 0).getCell( 0), createReportsParserInfo( paramInfo, "nested-block-row"));
+
+            assertEquals( "Right-side shift inserted extra rows", 8, sheet.getLastRowNum());
+            assertEquals( "item1", sheet.getRow( 2).getCell( 1).getStringCellValue());
+            assertEquals( "item2", sheet.getRow( 4).getCell( 1).getStringCellValue());
+            assertEquals( "item3", sheet.getRow( 6).getCell( 1).getStringCellValue());
+            assertEquals( "Row 3 height changed", baseRowHeight, sheet.getRow( 2).getHeightInPoints(), 0.01f);
+            assertEquals( "Row 5 (item2) height contaminated", baseRowHeight, sheet.getRow( 4).getHeightInPoints(), 0.01f);
+            assertEquals( "Row 7 (item3) height changed", baseRowHeight, sheet.getRow( 6).getHeightInPoints(), 0.01f);
+            assertEquals( "Right-side value is not aligned below the expanded block", "RIGHT", sheet.getRow( 8).getCell( 3).getStringCellValue());
+            assertEquals( "Right-side row height changed", 37f, sheet.getRow( 8).getHeightInPoints(), 0.01f);
+            checkSheet( expectedWorkbook, "nested-block-row", sheet, true);
+        }
+    }
+
+    @Test
+    public void testNestedBlockRowMultiRepeatPreservesRowHeights() throws ParseException, IOException {
+        assertNestedBlockRowMultiRepeat( 3, 1);
+        assertNestedBlockRowMultiRepeat( 1, 3);
+    }
+
+    private void assertNestedBlockRowMultiRepeat( int firstRepeatItems, int secondRepeatItems) throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "multi-repeat");
+            float baseRowHeight = 15f;
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{blocks,fromCell=1:0,toCell=3:2}");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$BR[]{details,fromCell=1:0,toCell=2:1}");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 1).setCellValue( "${text}");
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( 37f);
+            r4.createCell( 3).setCellValue( "RIGHT");
+
+            ParamInfo b1 = new ParamInfo();
+            b1.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", createTextItems( "A", firstRepeatItems));
+            ParamInfo b2 = new ParamInfo();
+            b2.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", createTextItems( "B", secondRepeatItems));
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "blocks", new ParamInfo[] {b1, b2});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "multi-repeat"));
+
+            assertEquals( 8, sheet.getLastRowNum());
+            for ( int i = 0; i < firstRepeatItems; i++) {
+                int rowIdx = 2 + i * 2;
+                assertEquals( "A" + (i + 1), sheet.getRow( rowIdx).getCell( 1).getStringCellValue());
+                assertEquals( "Block 1 row " + rowIdx + " height contaminated", baseRowHeight, sheet.getRow( rowIdx).getHeightInPoints(), 0.01f);
+            }
+            for ( int i = 0; i < secondRepeatItems; i++) {
+                int rowIdx = 2 + i * 2;
+                assertEquals( "B" + (i + 1), sheet.getRow( rowIdx).getCell( 4).getStringCellValue());
+                assertEquals( "Block 2 row " + rowIdx + " height contaminated", baseRowHeight, sheet.getRow( rowIdx).getHeightInPoints(), 0.01f);
+            }
+            assertEquals( "RIGHT", sheet.getRow( 8).getCell( 6).getStringCellValue());
+            assertEquals( 37f, sheet.getRow( 8).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    @Test
+    public void testNestedBlockRowVerticalAndHorizontalExpansionNoColumnDrift() throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "bc-br-vh");
+            float baseRowHeight = 15f;
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{blocks,fromCell=1:0,toCell=3:2}");
+            r0.createCell( 3).setCellValue( "R0");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$BR[]{details,fromCell=1:0,toCell=2:1}");
+            r1.createCell( 3).setCellValue( "R1");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 1).setCellValue( "$C[]{cols}");
+            r2.createCell( 3).setCellValue( "R2");
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            r3.createCell( 3).setCellValue( "R3");
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( 37f);
+            r4.createCell( 1).setCellValue( "BELOW");
+            r4.createCell( 3).setCellValue( "BRIGHT");
+
+            ParamInfo d1 = new ParamInfo();
+            d1.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"a1", "a2", "a3"});
+            ParamInfo d2 = new ParamInfo();
+            d2.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"b1", "b2", "b3"});
+            ParamInfo d3 = new ParamInfo();
+            d3.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"c1", "c2", "c3"});
+
+            ParamInfo block = new ParamInfo();
+            block.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", new ParamInfo[] {d1, d2, d3});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "blocks", new ParamInfo[] {block});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "bc-br-vh"));
+
+            assertEquals( 8, sheet.getLastRowNum());
+            // Template col 2 is blank between $C[] at col 1 and right side at col 3, so +2 shift moves right side from col 3 to col 5
+            assertEquals( "R0", sheet.getRow( 0).getCell( 5).getStringCellValue());
+            assertEquals( "R1", sheet.getRow( 1).getCell( 5).getStringCellValue());
+            assertEquals( "R2", sheet.getRow( 2).getCell( 5).getStringCellValue());
+            assertEquals( "R3", sheet.getRow( 3).getCell( 5).getStringCellValue());
+            assertEquals( "a3", sheet.getRow( 2).getCell( 3).getStringCellValue());
+            assertEquals( "b3", sheet.getRow( 4).getCell( 3).getStringCellValue());
+            assertEquals( "c3", sheet.getRow( 6).getCell( 3).getStringCellValue());
+            assertEquals( baseRowHeight, sheet.getRow( 2).getHeightInPoints(), 0.01f);
+            assertEquals( baseRowHeight, sheet.getRow( 4).getHeightInPoints(), 0.01f);
+            assertEquals( baseRowHeight, sheet.getRow( 6).getHeightInPoints(), 0.01f);
+            assertEquals( "BELOW", sheet.getRow( 8).getCell( 1).getStringCellValue());
+            assertEquals( "BRIGHT", sheet.getRow( 8).getCell( 5).getStringCellValue());
+            assertEquals( 37f, sheet.getRow( 8).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    @Test
+    public void testNestedBlockColTracksExpandedColumnLimit() throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "bc-bc");
+            float baseRowHeight = 15f;
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{outer,fromCell=1:0,toCell=3:2}");
+            r0.createCell( 3).setCellValue( "R0");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$BC[]{inner,fromCell=1:0,toCell=2:1}");
+            r1.createCell( 3).setCellValue( "R1");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 1).setCellValue( "$R[]{rows}");
+            r2.createCell( 2).setCellValue( "$C[]{cols}");
+            r2.createCell( 3).setCellValue( "R2");
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            r3.createCell( 3).setCellValue( "R3");
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( 37f);
+            r4.createCell( 1).setCellValue( "BELOW");
+            r4.createCell( 3).setCellValue( "BRIGHT");
+
+            ParamInfo in1 = new ParamInfo();
+            in1.addParam( RowRepeatParamParser.DEFAULT_TAG, "rows", new Object[] {"r1", "r2", "r3"});
+            in1.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"c1", "c2"});
+            ParamInfo in2 = new ParamInfo();
+            in2.addParam( RowRepeatParamParser.DEFAULT_TAG, "rows", new Object[] {"r4", "r5"});
+            in2.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"c3", "c4"});
+
+            ParamInfo outer = new ParamInfo();
+            outer.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "inner", new ParamInfo[] {in1, in2});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "outer", new ParamInfo[] {outer});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "bc-bc"));
+
+            assertEquals( 6, sheet.getLastRowNum());
+            // R0..R3 stay at their original rows (not shifted down by inner BC expansion).
+            // Pre-existing BlockColRepeatParamParser L486 behavior (matching Sheet6 HEAD 10G@C47) shifts R1 late and BRIGHT right in both inner and outer BC.
+            assertEquals( 7, findCol( sheet.getRow( 0), "R0"));
+            assertEquals( 4, findCol( sheet.getRow( 1), "R1"));
+            assertEquals( 7, findCol( sheet.getRow( 2), "R2"));
+            assertEquals( 7, findCol( sheet.getRow( 3), "R3"));
+            assertEquals( baseRowHeight, sheet.getRow( 2).getHeightInPoints(), 0.01f);
+            assertEquals( baseRowHeight, sheet.getRow( 3).getHeightInPoints(), 0.01f);
+            assertEquals( "BELOW", sheet.getRow( 6).getCell( 1).getStringCellValue());
+            assertEquals( 11, findCol( sheet.getRow( 6), "BRIGHT"));
+            assertEquals( 37f, sheet.getRow( 6).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    @Test
+    public void testThreeLevelNestingBcBrBc() throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "bc-br-bc");
+            float baseRowHeight = 15f;
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{outer,fromCell=1:0,toCell=4:3}");
+            r0.createCell( 4).setCellValue( "R0");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$BR[]{mid,fromCell=1:0,toCell=3:2}");
+            r1.createCell( 4).setCellValue( "R1");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 2).setCellValue( "$BC[]{inner,fromCell=1:0,toCell=1:0}");
+            r2.createCell( 4).setCellValue( "R2");
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            r3.createCell( 2).setCellValue( "$R[]{items}");
+            r3.createCell( 4).setCellValue( "R3");
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( baseRowHeight);
+            r4.createCell( 4).setCellValue( "R4");
+            Row r5 = sheet.createRow( 5); r5.setHeightInPoints( 37f);
+            r5.createCell( 1).setCellValue( "BELOW");
+            r5.createCell( 4).setCellValue( "BRIGHT");
+
+            ParamInfo in1 = new ParamInfo();
+            in1.addParam( RowRepeatParamParser.DEFAULT_TAG, "items", new Object[] {"i1", "i2", "i3"});
+            ParamInfo in2 = new ParamInfo();
+            in2.addParam( RowRepeatParamParser.DEFAULT_TAG, "items", new Object[] {"i4"});
+            ParamInfo mid1 = new ParamInfo();
+            mid1.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "inner", new ParamInfo[] {in1, in2});
+            ParamInfo outer = new ParamInfo();
+            outer.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "mid", new ParamInfo[] {mid1});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "outer", new ParamInfo[] {outer});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "bc-br-bc"));
+
+            assertEquals( 7, sheet.getLastRowNum());
+            // R0..R4 stay at their original rows (not shifted down by inner BC expansion).
+            // Pre-existing BlockColRepeatParamParser L486 behavior (matching Sheet6 HEAD) shifts BRIGHT right once per BC level.
+            assertEquals( 5, findCol( sheet.getRow( 0), "R0"));
+            assertEquals( 5, findCol( sheet.getRow( 1), "R1"));
+            assertEquals( 5, findCol( sheet.getRow( 3), "R3"));
+            assertEquals( 5, findCol( sheet.getRow( 4), "R4"));
+            assertEquals( baseRowHeight, sheet.getRow( 3).getHeightInPoints(), 0.01f);
+            assertEquals( baseRowHeight, sheet.getRow( 4).getHeightInPoints(), 0.01f);
+            assertEquals( "BELOW", sheet.getRow( 7).getCell( 1).getStringCellValue());
+            assertEquals( 6, findCol( sheet.getRow( 7), "BRIGHT"));
+            assertEquals( 37f, sheet.getRow( 7).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    @Test
+    public void testThreeLevelNestingBcBcBr() throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "bc-bc-br");
+            float baseRowHeight = 15f;
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{outer,fromCell=1:0,toCell=4:3}");
+            r0.createCell( 4).setCellValue( "R0");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$BC[]{mid,fromCell=1:0,toCell=3:2}");
+            r1.createCell( 4).setCellValue( "R1");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 2).setCellValue( "$BR[]{inner,fromCell=1:0,toCell=1:0}");
+            r2.createCell( 4).setCellValue( "R2");
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            r3.createCell( 2).setCellValue( "${text}");
+            r3.createCell( 4).setCellValue( "R3");
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( baseRowHeight);
+            r4.createCell( 4).setCellValue( "R4");
+            Row r5 = sheet.createRow( 5); r5.setHeightInPoints( 37f);
+            r5.createCell( 1).setCellValue( "BELOW");
+            r5.createCell( 4).setCellValue( "BRIGHT");
+
+            ParamInfo mid1 = new ParamInfo();
+            mid1.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "inner", createTextItems( "A", 3));
+            ParamInfo mid2 = new ParamInfo();
+            mid2.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "inner", createTextItems( "B", 2));
+            ParamInfo outer = new ParamInfo();
+            outer.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "mid", new ParamInfo[] {mid1, mid2});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "outer", new ParamInfo[] {outer});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "bc-bc-br"));
+
+            assertEquals( 7, sheet.getLastRowNum());
+            // R0..R4 stay at their original rows (not shifted down by middle BC / inner BR expansion).
+            // Pre-existing BlockColRepeatParamParser L486 behavior (matching Sheet6 HEAD) leaves R1 at C4 and shifts BRIGHT right once per BC level.
+            assertEquals( 7, findCol( sheet.getRow( 0), "R0"));
+            assertEquals( 4, findCol( sheet.getRow( 1), "R1"));
+            assertEquals( 7, findCol( sheet.getRow( 2), "R2"));
+            assertEquals( 7, findCol( sheet.getRow( 3), "R3"));
+            assertEquals( 7, findCol( sheet.getRow( 4), "R4"));
+            assertEquals( baseRowHeight, sheet.getRow( 5).getHeightInPoints(), 0.01f);
+            assertEquals( "BELOW", sheet.getRow( 7).getCell( 1).getStringCellValue());
+            assertEquals( 10, findCol( sheet.getRow( 7), "BRIGHT"));
+            assertEquals( 37f, sheet.getRow( 7).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    @Test
+    public void testNestedBlockRowNonUniformWidthsAlignsBelowRight() throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "bc-br-nonuniform");
+            float baseRowHeight = 15f;
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{blocks,fromCell=1:0,toCell=3:2}");
+            r0.createCell( 3).setCellValue( "R0");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$BR[]{details,fromCell=1:0,toCell=2:1}");
+            r1.createCell( 3).setCellValue( "R1");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 1).setCellValue( "$C[]{cols}");
+            r2.createCell( 3).setCellValue( "R2");
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            r3.createCell( 3).setCellValue( "R3");
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( 37f);
+            r4.createCell( 1).setCellValue( "BELOW");
+            r4.createCell( 3).setCellValue( "BRIGHT");
+
+            ParamInfo d1 = new ParamInfo();
+            d1.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"a1", "a2", "a3", "a4"});
+            ParamInfo d2 = new ParamInfo();
+            d2.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"b1"});
+            ParamInfo d3 = new ParamInfo();
+            d3.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"c1"});
+
+            ParamInfo block = new ParamInfo();
+            block.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", new ParamInfo[] {d1, d2, d3});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "blocks", new ParamInfo[] {block});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "bc-br-nonuniform"));
+
+            assertEquals( 8, sheet.getLastRowNum());
+            assertEquals( "R0", sheet.getRow( 0).getCell( 6).getStringCellValue());
+            assertEquals( "R1", sheet.getRow( 1).getCell( 6).getStringCellValue());
+            assertEquals( "R2", sheet.getRow( 2).getCell( 6).getStringCellValue());
+            assertEquals( "R3", sheet.getRow( 3).getCell( 6).getStringCellValue());
+            assertEquals( baseRowHeight, sheet.getRow( 2).getHeightInPoints(), 0.01f);
+            assertEquals( baseRowHeight, sheet.getRow( 4).getHeightInPoints(), 0.01f);
+            assertEquals( baseRowHeight, sheet.getRow( 6).getHeightInPoints(), 0.01f);
+            assertEquals( "BELOW", sheet.getRow( 8).getCell( 1).getStringCellValue());
+            assertEquals( "BRIGHT", sheet.getRow( 8).getCell( 6).getStringCellValue());
+            assertEquals( 37f, sheet.getRow( 8).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    @Test
+    public void testNestedBlockRowMultipleBelowRowsPreserveHeights() throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "bc-br-multi-below");
+            float baseRowHeight = 15f;
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{blocks,fromCell=1:0,toCell=3:2}");
+            r0.createCell( 3).setCellValue( "R0");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$BR[]{details,fromCell=1:0,toCell=2:1}");
+            r1.createCell( 3).setCellValue( "R1");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 1).setCellValue( "$C[]{cols}");
+            r2.createCell( 3).setCellValue( "R2");
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            r3.createCell( 3).setCellValue( "R3");
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( 37f);
+            r4.createCell( 1).setCellValue( "BELOW1");
+            r4.createCell( 3).setCellValue( "BRIGHT1");
+            Row r5 = sheet.createRow( 5); r5.setHeightInPoints( 42f);
+            r5.createCell( 1).setCellValue( "BELOW2");
+            r5.createCell( 3).setCellValue( "BRIGHT2");
+
+            ParamInfo d1 = new ParamInfo();
+            d1.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"a1"});
+            ParamInfo d2 = new ParamInfo();
+            d2.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"b1", "b2", "b3", "b4"});
+
+            ParamInfo block = new ParamInfo();
+            block.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", new ParamInfo[] {d1, d2});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "blocks", new ParamInfo[] {block});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "bc-br-multi-below"));
+
+            assertEquals( 7, sheet.getLastRowNum());
+            assertEquals( "R0", sheet.getRow( 0).getCell( 6).getStringCellValue());
+            assertEquals( "R1", sheet.getRow( 1).getCell( 6).getStringCellValue());
+            assertEquals( "R2", sheet.getRow( 2).getCell( 6).getStringCellValue());
+            assertEquals( "R3", sheet.getRow( 3).getCell( 6).getStringCellValue());
+            assertEquals( baseRowHeight, sheet.getRow( 2).getHeightInPoints(), 0.01f);
+            assertEquals( baseRowHeight, sheet.getRow( 4).getHeightInPoints(), 0.01f);
+            assertEquals( "BELOW1", sheet.getRow( 6).getCell( 1).getStringCellValue());
+            assertEquals( "BRIGHT1", sheet.getRow( 6).getCell( 6).getStringCellValue());
+            assertEquals( 37f, sheet.getRow( 6).getHeightInPoints(), 0.01f);
+            assertEquals( "BELOW2", sheet.getRow( 7).getCell( 1).getStringCellValue());
+            assertEquals( "BRIGHT2", sheet.getRow( 7).getCell( 6).getStringCellValue());
+            assertEquals( 42f, sheet.getRow( 7).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    @Test
+    public void testBlockColSecondHorizontalExpansionAlignsBelowRight() throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "bc-second-h");
+            float baseRowHeight = 15f;
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{blocks,fromCell=1:0,toCell=3:2}");
+            r0.createCell( 3).setCellValue( "R0");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$C[]{c1}");
+            r1.createCell( 3).setCellValue( "R1");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 1).setCellValue( "$R[]{r1}");
+            r2.createCell( 2).setCellValue( "$C[]{c2}");
+            r2.createCell( 3).setCellValue( "R2");
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            r3.createCell( 3).setCellValue( "R3");
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( 37f);
+            r4.createCell( 1).setCellValue( "BELOW");
+            r4.createCell( 3).setCellValue( "BRIGHT");
+
+            ParamInfo block = new ParamInfo();
+            block.addParam( ColRepeatParamParser.DEFAULT_TAG, "c1", new Object[] {"h1", "h2"});
+            block.addParam( RowRepeatParamParser.DEFAULT_TAG, "r1", new Object[] {"v1", "v2", "v3"});
+            block.addParam( ColRepeatParamParser.DEFAULT_TAG, "c2", new Object[] {"w1", "w2", "w3", "w4"});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "blocks", new ParamInfo[] {block});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "bc-second-h"));
+
+            assertEquals( 6, sheet.getLastRowNum());
+            assertEquals( "R0", sheet.getRow( 0).getCell( 6).getStringCellValue());
+            assertEquals( "R1", sheet.getRow( 1).getCell( 6).getStringCellValue());
+            assertEquals( "R2", sheet.getRow( 2).getCell( 6).getStringCellValue());
+            assertEquals( "R3", sheet.getRow( 3).getCell( 6).getStringCellValue());
+            assertEquals( "BELOW", sheet.getRow( 6).getCell( 1).getStringCellValue());
+            assertEquals( "BRIGHT", sheet.getRow( 6).getCell( 6).getStringCellValue());
+            assertEquals( 37f, sheet.getRow( 6).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    @Test
+    public void testNestedBlockRowPreservesStyledBlankCells() throws ParseException, IOException {
+        try ( Workbook workbook = createEmptyWorkbook()) {
+            Sheet sheet = workbook.createSheet( "bc-br-styled-blank");
+            float baseRowHeight = 15f;
+            CellStyle thinBottom = workbook.createCellStyle();
+            thinBottom.setBorderBottom( BorderStyle.THIN);
+
+            Row r0 = sheet.createRow( 0); r0.setHeightInPoints( baseRowHeight);
+            r0.createCell( 0).setCellValue( "$BC[]{blocks,fromCell=1:0,toCell=3:2}");
+            r0.createCell( 3).setCellValue( "R0");
+            Row r1 = sheet.createRow( 1); r1.setHeightInPoints( baseRowHeight);
+            r1.createCell( 1).setCellValue( "$BR[]{details,fromCell=1:0,toCell=2:1}");
+            r1.createCell( 3).setCellValue( "R1");
+            Row r2 = sheet.createRow( 2); r2.setHeightInPoints( baseRowHeight);
+            r2.createCell( 1).setCellValue( "$C[]{cols}");
+            r2.createCell( 3).setCellStyle( thinBottom);
+            Row r3 = sheet.createRow( 3); r3.setHeightInPoints( baseRowHeight);
+            r3.createCell( 3).setCellValue( "R3");
+            Row r4 = sheet.createRow( 4); r4.setHeightInPoints( 37f);
+            r4.createCell( 1).setCellValue( "BELOW");
+            r4.createCell( 3).setCellValue( "BRIGHT");
+
+            ParamInfo d1 = new ParamInfo();
+            d1.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"a1", "a2"});
+            ParamInfo d2 = new ParamInfo();
+            d2.addParam( ColRepeatParamParser.DEFAULT_TAG, "cols", new Object[] {"b1", "b2"});
+            ParamInfo block = new ParamInfo();
+            block.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", new ParamInfo[] {d1, d2});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockColRepeatParamParser.DEFAULT_TAG, "blocks", new ParamInfo[] {block});
+
+            new BlockColRepeatParamParser().parse( sheet, r0.getCell( 0), createReportsParserInfo( paramInfo, "bc-br-styled-blank"));
+
+            assertEquals( 6, sheet.getLastRowNum());
+            assertEquals( "R0", sheet.getRow( 0).getCell( 4).getStringCellValue());
+            assertEquals( "R1", sheet.getRow( 1).getCell( 4).getStringCellValue());
+            assertEquals( "R3", sheet.getRow( 3).getCell( 4).getStringCellValue());
+            Cell styledCell = sheet.getRow( 2).getCell( 4);
+            assertEquals( BorderStyle.THIN, styledCell.getCellStyle().getBorderBottom());
+            assertEquals( baseRowHeight, sheet.getRow( 2).getHeightInPoints(), 0.01f);
+            assertEquals( baseRowHeight, sheet.getRow( 4).getHeightInPoints(), 0.01f);
+            assertEquals( "BELOW", sheet.getRow( 6).getCell( 1).getStringCellValue());
+            assertEquals( "BRIGHT", sheet.getRow( 6).getCell( 4).getStringCellValue());
+            assertEquals( 37f, sheet.getRow( 6).getHeightInPoints(), 0.01f);
+        }
+    }
+
+    private Workbook createEmptyWorkbook() {
+        return ".xls".equals( getSuffix()) ? new HSSFWorkbook() : new XSSFWorkbook();
+    }
+
+    private ParamInfo[] createTextItems( String prefix, int count) {
+        ParamInfo[] items = new ParamInfo[count];
+        for ( int i = 0; i < count; i++) {
+            ParamInfo item = new ParamInfo();
+            item.addParam( SingleParamParser.DEFAULT_TAG, "text", prefix + (i + 1));
+            items[i] = item;
+        }
+        return items;
+    }
+
+    private int findCol( Row row, String value) {
+        for ( int c = 0; c < row.getLastCellNum(); c++) {
+            if ( row.getCell( c) != null && value.equals( row.getCell( c).getStringCellValue())) {
+                return c;
+            }
+        }
+        fail( "Cell value not found in row " + row.getRowNum() + ": " + value);
+        return -1;
+    }
+
+    private ReportsParserInfo createReportsParserInfo( ParamInfo paramInfo, String sheetName) {
+        ReportBook reportBook = new ReportBook( "", "test", new ConvertConfiguration[] {});
+        reportBook.addReportSheet( new ReportSheet( sheetName));
+
+        ReportsParserInfo reportsParserInfo = new ReportsParserInfo();
+        reportsParserInfo.setReportParsers( new ArrayList<ReportsTagParser<?>>( ReportCreateHelper.createDefaultParsers().values()));
+        reportsParserInfo.setReportBook( reportBook);
+        reportsParserInfo.setParamInfo( paramInfo);
+        return reportsParserInfo;
     }
 
 }

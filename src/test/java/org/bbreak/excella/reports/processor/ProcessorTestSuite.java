@@ -33,7 +33,8 @@ import org.junit.runners.Suite.SuiteClasses;
 @SuiteClasses({
     ReportProcessorTest.class,
     ReportCreateHelperTest.class,
-    ReportsParserInfoTest.class
+    ReportsParserInfoTest.class,
+    BlockShiftContextTest.class
 })
 public class ProcessorTestSuite {
 

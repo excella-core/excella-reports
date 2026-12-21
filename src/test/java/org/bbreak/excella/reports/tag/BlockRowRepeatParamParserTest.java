@@ -803,6 +803,9 @@ public class BlockRowRepeatParamParserTest  extends ReportsWorkbookTest {
             new BlockRowRepeatParamParser().parse( sheet, sheet.getRow( 0).getCell( 0), createReportsParserInfo( paramInfo, "multiple-repeats"));
 
             assertEquals( "Repeated block inserted unexpected rows", 6, sheet.getLastRowNum());
+            assertEquals( "Row 2 height changed", 20f, sheet.getRow( 1).getHeightInPoints(), 0.01f);
+            assertEquals( "Row 3 height changed", 20f, sheet.getRow( 2).getHeightInPoints(), 0.01f);
+            assertEquals( "Row 4 height changed", 20f, sheet.getRow( 3).getHeightInPoints(), 0.01f);
             assertEquals( "Row 5 height changed", 85.5f, sheet.getRow( 4).getHeightInPoints(), 0.01f);
             assertEquals( "Row 6 height changed", 21f, sheet.getRow( 5).getHeightInPoints(), 0.01f);
             assertEquals( "Row 7 height changed", 75f, sheet.getRow( 6).getHeightInPoints(), 0.01f);

@@ -53,6 +53,11 @@ public class ReportsParserInfo {
     private List<ReportsTagParser<?>> reportParsers = null;
 
     /**
+     * ブロック繰り返し処理のシフトコンテキスト
+     */
+    private BlockShiftContext blockShiftContext = null;
+
+    /**
      * パラメータ情報を取得します。
      * @return パラメータ情報
      */
@@ -95,9 +100,26 @@ public class ReportsParserInfo {
         reportsParserInfo.reportParsers = reportParsers;
         reportsParserInfo.reportBook = reportBook;
         reportsParserInfo.paramInfo = paramInfo;
+        reportsParserInfo.blockShiftContext = blockShiftContext;
 
         return reportsParserInfo;
 
+    }
+
+    /**
+     * ブロック繰り返し処理のシフトコンテキストを取得します。
+     * @return シフトコンテキスト
+     */
+    public BlockShiftContext getBlockShiftContext() {
+        return blockShiftContext;
+    }
+
+    /**
+     * ブロック繰り返し処理のシフトコンテキストを設定します。
+     * @param blockShiftContext シフトコンテキスト
+     */
+    public void setBlockShiftContext( BlockShiftContext blockShiftContext) {
+        this.blockShiftContext = blockShiftContext;
     }
 
     /**

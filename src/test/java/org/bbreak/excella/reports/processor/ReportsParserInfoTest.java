@@ -240,4 +240,17 @@ public class ReportsParserInfoTest {
         assertEquals( reportBook, info.getReportBook());
     }
 
+    /**
+     * {@link ReportsParserInfo#createChildParserInfo(ParamInfo)} が {@link BlockShiftContext} を引き継ぐことを確認する。
+     */
+    @Test
+    public void testCreateChildParserInfoPropagatesBlockShiftContext() {
+        ReportsParserInfo info = new ReportsParserInfo();
+        BlockShiftContext context = BlockShiftContext.createChild( null, 3, 5);
+        info.setBlockShiftContext( context);
+
+        ReportsParserInfo child = info.createChildParserInfo( new ParamInfo());
+        assertEquals( context, child.getBlockShiftContext());
+    }
+
 }
