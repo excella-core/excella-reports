@@ -40,6 +40,7 @@ import org.bbreak.excella.core.util.PoiUtil;
 import org.bbreak.excella.core.util.TagUtil;
 import org.bbreak.excella.reports.model.ParamInfo;
 import org.bbreak.excella.reports.model.ParsedReportInfo;
+import org.bbreak.excella.reports.processor.BlockShiftContext;
 import org.bbreak.excella.reports.processor.ReportsParserInfo;
 import org.bbreak.excella.reports.util.ReportsUtil;
 
@@ -285,6 +286,7 @@ public class BlockColRepeatParamParser extends ReportsTagParser<Object[]> {
                 if ( repeatCount > 0) {
                     CellRangeAddress rangeAddress = new CellRangeAddress( blockStartRowIndex, sheet.getLastRowNum(), blockStartColIndex, blockStartColIndex + collen - 1);
                     PoiUtil.insertRangeRight( sheet, rangeAddress);
+                    BlockShiftContext.shiftVerticalShiftLastCol( info.getBlockShiftContext(), collen);
                     if ( log.isDebugEnabled()) {
                         log.debug( "デフォルトブロック挿入");
                         log.debug( blockStartRowIndex + ":" + sheet.getLastRowNum() + ":" + blockStartColIndex + ":" + (blockStartColIndex + collen - 1));
@@ -374,6 +376,10 @@ public class BlockColRepeatParamParser extends ReportsTagParser<Object[]> {
                 int plusRowNum = 0;
                 // 子パーサでの列挿入によって親タグ解析範囲の増加の値
                 int plusColNum = 0;
+                // 各行について、下方行横補正(挿入範囲3)で既に右シフト済みのブロック最終列インデックス
+                Map<Integer, Integer> rightShiftedToColByRow = null;
+                // 子BR/BCによって親BCより下の右側セルが既に下シフトされた行数
+                int rightSideShiftedRows = 0;
                 collen = defaultToCellColIndex - defaultFromCellColIndex + 1;
 
                 // 行ループ
@@ -414,7 +420,31 @@ public class BlockColRepeatParamParser extends ReportsTagParser<Object[]> {
                         }
 
                         // パース処理実行
-                        result = ( ParsedReportInfo) parser.parse( sheet, chgTargetCell, info.createChildParserInfo( ( ParamInfo) paramInfos[repeatCount]));
+                        // 子パーサの縦シフトは現ブロックの現時点の最終列までに制限し、ブロックより下の右側セルのみ同期して下シフトする
+                        int childShiftColLimit = blockStartColIndex + collen - 1;
+                        int childBelowStartRow = maxblockEndRowIndex + 1 + rightSideShiftedRows;
+                        BlockShiftContext childShiftContext = BlockShiftContext.createChild( info.getBlockShiftContext(), childShiftColLimit, childBelowStartRow);
+                        ReportsParserInfo childInfo = info.createChildParserInfo( ( ParamInfo) paramInfos[repeatCount]);
+                        childInfo.setBlockShiftContext( childShiftContext);
+                        result = ( ParsedReportInfo) parser.parse( sheet, chgTargetCell, childInfo);
+                        int childShiftedBelowRows = childShiftContext.getShiftedBelowRows();
+                        int childShiftedCols = childShiftContext.getShiftedCols();
+                        rightSideShiftedRows += childShiftedBelowRows;
+                        if ( rightShiftedToColByRow != null && (childShiftedBelowRows > 0 || childShiftedCols > 0)) {
+                            Map<Integer, Integer> updated = new HashMap<Integer, Integer>( rightShiftedToColByRow.size());
+                            for ( Map.Entry<Integer, Integer> entry : rightShiftedToColByRow.entrySet()) {
+                                int rowKey = entry.getKey();
+                                int colVal = entry.getValue();
+                                if ( rowKey >= childBelowStartRow) {
+                                    rowKey += childShiftedBelowRows;
+                                }
+                                if ( rowKey >= targetRow) {
+                                    colVal += childShiftedCols;
+                                }
+                                updated.put( rowKey, colVal);
+                            }
+                            rightShiftedToColByRow = updated;
+                        }
 
                         // 子パーサでの行挿入数
                         plusRowNum += result.getRowIndex() - result.getDefaultRowIndex();
@@ -449,13 +479,16 @@ public class BlockColRepeatParamParser extends ReportsTagParser<Object[]> {
 
                         // Rの場合はタグ位置以降にもセルを挿入
                         if ( parser instanceof RowRepeatParamParser && maxblockEndRowIndex <= blockEndRowIndex && result.getRowIndex() > result.getDefaultRowIndex()) {
-                            CellRangeAddress rearRangeAddress = new CellRangeAddress( blockEndRowIndex + 1, blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex()), result
-                                .getDefaultColumnIndex() + 1, blockEndColIndex);
-                            PoiUtil.insertRangeDown( sheet, rearRangeAddress);
-                            if ( log.isDebugEnabled()) {
-                                log.debug( "***縦補正***");
-                                log.debug( "挿入範囲2 : " + (blockEndRowIndex + 1) + ":" + (blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex())) + ":"
-                                        + (result.getDefaultColumnIndex() + 1) + ":" + blockEndColIndex);
+                            int rearFirstCol = result.getDefaultColumnIndex() + 1;
+                            if ( rearFirstCol <= blockEndColIndex) {
+                                CellRangeAddress rearRangeAddress = new CellRangeAddress( blockEndRowIndex + 1, blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex()), rearFirstCol,
+                                    blockEndColIndex);
+                                PoiUtil.insertRangeDown( sheet, rearRangeAddress);
+                                if ( log.isDebugEnabled()) {
+                                    log.debug( "***縦補正***");
+                                    log.debug( "挿入範囲2 : " + (blockEndRowIndex + 1) + ":" + (blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex())) + ":"
+                                            + rearFirstCol + ":" + blockEndColIndex);
+                                }
                             }
                         }
 
@@ -480,11 +513,37 @@ public class BlockColRepeatParamParser extends ReportsTagParser<Object[]> {
                                 log.debug( "***横補正***");
                                 log.debug( "挿入範囲1 : " + tagCell.getRowIndex() + ":" + (targetRow - 1) + ":" + (beforeLastColIndex + 1) + ":" + blockEndColIndex);
                             }
+                            // 下方行の横補正前に、子BR/BCで既に縦に伸びている分の未シフト右側セルを下へ移動して行ズレ・二重縦補正を防ぐ
+                            int rightSideShiftedToRow = maxblockEndRowIndex + rightSideShiftedRows;
+                            if ( (parser instanceof BlockRowRepeatParamParser || parser instanceof BlockColRepeatParamParser)
+                                    && rightSideShiftedToRow < blockEndRowIndex) {
+                                int earlyRightFirstCol = (parser instanceof BlockColRepeatParamParser)
+                                        ? blockEndColIndex + 1
+                                        : Math.max( beforeLastColIndex, result.getColumnIndex()) + 1;
+                                BlockShiftContext.insertRangeDown( info.getBlockShiftContext(), sheet, rightSideShiftedToRow + 1, blockEndRowIndex, earlyRightFirstCol);
+                                if ( log.isDebugEnabled()) {
+                                    log.debug( "***縦補正***");
+                                    log.debug( "挿入範囲2 : " + (rightSideShiftedToRow + 1) + ":" + blockEndRowIndex + ":" + earlyRightFirstCol + ":"
+                                            + BlockShiftContext.getVerticalShiftLastCol( info.getBlockShiftContext(), PoiUtil.getLastColNum( sheet)));
+                                }
+                                rightSideShiftedRows = blockEndRowIndex - maxblockEndRowIndex;
+                            }
                             // 処理中最終行に最終列以降に増えたセル数列挿入
                             int lastRowNum = sheet.getLastRowNum();
                             if ( (blockEndRowIndex + 1) <= lastRowNum && (beforeLastColIndex + 1) <= blockEndColIndex) {
+                                int expandCols = blockEndColIndex - beforeLastColIndex;
                                 CellRangeAddress rangeAddress = new CellRangeAddress( blockEndRowIndex + 1, lastRowNum, beforeLastColIndex + 1, blockEndColIndex);
                                 PoiUtil.insertRangeRight( sheet, rangeAddress);
+                                BlockShiftContext.shiftVerticalShiftLastCol( info.getBlockShiftContext(), expandCols);
+                                if ( rightShiftedToColByRow == null) {
+                                    rightShiftedToColByRow = new HashMap<Integer, Integer>();
+                                }
+                                for ( int r = blockEndRowIndex + 1; r <= lastRowNum; r++) {
+                                    Integer prev = rightShiftedToColByRow.get( r);
+                                    if ( prev == null || prev < blockEndColIndex) {
+                                        rightShiftedToColByRow.put( r, blockEndColIndex);
+                                    }
+                                }
                                 if ( log.isDebugEnabled()) {
                                     log.debug( "***横補正***");
                                     log.debug( "挿入範囲3 : " + (blockEndRowIndex + 1) + ":" + lastRowNum + ":" + (beforeLastColIndex + 1) + ":" + blockEndColIndex);
@@ -494,7 +553,19 @@ public class BlockColRepeatParamParser extends ReportsTagParser<Object[]> {
                         // 列ループ終わり
                     }
                     // 処理行に横に増えたセルを挿入する
-                    if ( blockStartColIndex + collen + plusColNum - 1 < blockEndColIndex) {
+                    // 挿入範囲3で既に途中まで右シフト済みの行は、不足分のみ右シフトする
+                    Integer alreadyShiftedToCol = (rightShiftedToColByRow == null) ? null : rightShiftedToColByRow.get( targetRow);
+                    if ( alreadyShiftedToCol != null) {
+                        if ( alreadyShiftedToCol < blockEndColIndex) {
+                            CellRangeAddress rearRangeAddress = new CellRangeAddress( targetRow, targetRow, alreadyShiftedToCol + 1, blockEndColIndex);
+                            PoiUtil.insertRangeRight( sheet, rearRangeAddress);
+                            rightShiftedToColByRow.put( targetRow, blockEndColIndex);
+                            if ( log.isDebugEnabled()) {
+                                log.debug( "***横補正***");
+                                log.debug( "挿入範囲2 : " + targetRow + ":" + targetRow + ":" + (alreadyShiftedToCol + 1) + ":" + blockEndColIndex);
+                            }
+                        }
+                    } else if ( blockStartColIndex + collen + plusColNum - 1 < blockEndColIndex) {
                         CellRangeAddress rearRangeAddress = new CellRangeAddress( targetRow, targetRow, blockStartColIndex + collen + plusColNum, blockEndColIndex);
                         PoiUtil.insertRangeRight( sheet, rearRangeAddress);
                         if ( log.isDebugEnabled()) {
@@ -522,10 +593,13 @@ public class BlockColRepeatParamParser extends ReportsTagParser<Object[]> {
                     }
 
                     // ブロック最終列以降に縦に伸びた分のセルを挿入する
-                    CellRangeAddress rearRangeAddress = new CellRangeAddress( maxblockEndRowIndex + 1, blockEndRowIndex, blockEndColIndex + 1, PoiUtil.getLastColNum( sheet));
-                    PoiUtil.insertRangeDown( sheet, rearRangeAddress);
-                    if ( log.isDebugEnabled()) {
-                        log.debug( "挿入範囲2 : " + (maxblockEndRowIndex + 1) + ":" + blockEndRowIndex + ":" + (blockEndColIndex + 1) + ":" + PoiUtil.getLastColNum( sheet));
+                    int rightSideShiftedToRow = maxblockEndRowIndex + rightSideShiftedRows;
+                    if ( rightSideShiftedToRow < blockEndRowIndex) {
+                        BlockShiftContext.insertRangeDown( info.getBlockShiftContext(), sheet, rightSideShiftedToRow + 1, blockEndRowIndex, blockEndColIndex + 1);
+                        if ( log.isDebugEnabled()) {
+                            log.debug( "挿入範囲2 : " + (rightSideShiftedToRow + 1) + ":" + blockEndRowIndex + ":" + (blockEndColIndex + 1) + ":"
+                                    + BlockShiftContext.getVerticalShiftLastCol( info.getBlockShiftContext(), PoiUtil.getLastColNum( sheet)));
+                        }
                     }
 
                     maxblockEndRowIndex = blockEndRowIndex;
