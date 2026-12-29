@@ -21,7 +21,9 @@
 package org.bbreak.excella.reports.tag;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -348,16 +350,15 @@ public class BlockRowRepeatParamParser extends ReportsTagParser<Object[]> {
                     }
                 }
 
-                int currentBlockHeight = rowlen;
                 int currentBlockWidth = collen;
-                // 子パーサでの行挿入によって親タグ解析範囲の増加の値
-                int plusRowNum = 0;
+                // 同じ行のRタグが各列に挿入した行数を左から順に記録する
+                Map<Integer, Integer> insertedRowsByColumn = new LinkedHashMap<Integer, Integer>();
                 // 子パーサでの行挿入によって親タグ解析範囲の増加の値
                 int plusColNum = 0;
                 collen = defaultBlockWidth;
                 // 行ループ
                 // ブロック範囲の値の解析
-                for ( int targetRow = blockStartRowIndex; targetRow < blockStartRowIndex + rowlen + plusRowNum; targetRow++) {
+                for ( int targetRow = blockStartRowIndex; targetRow <= blockEndRowIndex; targetRow++) {
                     if ( finalBlockRowIndex < targetRow) {
                         finalBlockRowIndex = targetRow;
                     }
@@ -398,9 +399,6 @@ public class BlockRowRepeatParamParser extends ReportsTagParser<Object[]> {
                         ParsedReportInfo result = ( ParsedReportInfo) parser.parse( sheet, targetCell, reportsParserInfo.createChildParserInfo( ( ParamInfo) paramInfos[repeatCount]));
                         resultList.add( result.getParsedObject());
 
-                        // 子パーサでの行挿入数
-                        plusRowNum += result.getRowIndex() - result.getDefaultRowIndex();
-
                         // 子パーサでの列挿入数
                         plusColNum += result.getColumnIndex() - result.getDefaultColumnIndex();
 
@@ -408,7 +406,6 @@ public class BlockRowRepeatParamParser extends ReportsTagParser<Object[]> {
                         int additionalWidth = result.getColumnIndex() - result.getDefaultColumnIndex();
 
                         // 子パーサから受け取った最終座標から解析範囲の補正
-                        currentBlockHeight = currentBlockHeight + additionalHeight;
                         currentBlockWidth = currentBlockWidth + additionalWidth;
 
                         // 重複不可制御
@@ -423,32 +420,24 @@ public class BlockRowRepeatParamParser extends ReportsTagParser<Object[]> {
                             }
                         }
 
+                        // Rタグは自列をシフト済みなので、行の解析後にまとめて補正する
+                        if ( parser instanceof RowRepeatParamParser && additionalHeight > 0) {
+                            insertedRowsByColumn.put( targetCol, additionalHeight);
+                            additionalHeight = 0;
+                        }
+
                         // 子パーサによって縦に増えた分、子パーサのタグ位置より前の列にセルを挿入
-                        if ( defaultFromCellColIndex != result.getDefaultColumnIndex() && result.getRowIndex() > result.getDefaultRowIndex() && blockStartColIndex < targetCol) {
-                            CellRangeAddress preRangeAddress = new CellRangeAddress( blockEndRowIndex + 1, blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex()), blockStartColIndex,
-                                targetCol - 1);
+                        if ( defaultFromCellColIndex != result.getDefaultColumnIndex() && additionalHeight > 0 && blockStartColIndex < targetCol) {
+                            CellRangeAddress preRangeAddress = new CellRangeAddress( blockEndRowIndex + 1, blockEndRowIndex + additionalHeight, blockStartColIndex, targetCol - 1);
                             PoiUtil.insertRangeDown( sheet, preRangeAddress);
                             if ( log.isDebugEnabled()) {
                                 log.debug( "***縦補正***");
-                                log.debug( "挿入範囲1 : " + (blockEndRowIndex + 1) + ":" + (blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex())) + ":" + blockStartColIndex + ":"
+                                log.debug( "挿入範囲1 : " + (blockEndRowIndex + 1) + ":" + (blockEndRowIndex + additionalHeight) + ":" + blockStartColIndex + ":"
                                         + (targetCol - 1));
                             }
                         }
 
-                        // Rの場合はタグ位置以降にもセルを挿入
-                        if ( parser instanceof RowRepeatParamParser && result.getRowIndex() > result.getDefaultRowIndex()) {
-                            int rearFirstRow = blockEndRowIndex + 1;
-                            int rearLastRow = blockEndRowIndex + (result.getRowIndex() - result.getDefaultRowIndex());
-                            int rearFirstCol = result.getDefaultColumnIndex() + 1;
-                            BlockShiftContext.insertRangeDown( reportsParserInfo.getBlockShiftContext(), sheet, rearFirstRow, rearLastRow, rearFirstCol);
-                            if ( log.isDebugEnabled()) {
-                                log.debug( "***縦補正***");
-                                log.debug( "挿入範囲2 : " + rearFirstRow + ":" + rearLastRow + ":" + rearFirstCol + ":"
-                                        + BlockShiftContext.getVerticalShiftLastCol( reportsParserInfo.getBlockShiftContext(), PoiUtil.getLastColNum( sheet)));
-                            }
-                        }
-
-                        blockEndRowIndex += result.getRowIndex() - result.getDefaultRowIndex();
+                        blockEndRowIndex += additionalHeight;
 
                         if ( parser instanceof BlockColRepeatParamParser || parser instanceof BlockRowRepeatParamParser) {
                             collen += result.getColumnIndex() - result.getDefaultColumnIndex();
@@ -471,6 +460,25 @@ public class BlockRowRepeatParamParser extends ReportsTagParser<Object[]> {
                         }
 
                         // 列ループ終わり
+                    }
+                    if ( !insertedRowsByColumn.isEmpty()) {
+                        // 各列の挿入行数を同じ行の最大値に揃え、ブロックの下端を一度だけ更新する
+                        int lastRow = blockEndRowIndex + Collections.max( insertedRowsByColumn.values());
+                        int firstCol = blockStartColIndex;
+                        for ( Map.Entry<Integer, Integer> entry : insertedRowsByColumn.entrySet()) {
+                            int col = entry.getKey();
+                            if ( firstCol < col) {
+                                PoiUtil.insertRangeDown( sheet, new CellRangeAddress( blockEndRowIndex + 1, lastRow, firstCol, col - 1));
+                            }
+                            int shiftedRow = blockEndRowIndex + entry.getValue();
+                            if ( shiftedRow < lastRow) {
+                                PoiUtil.insertRangeDown( sheet, new CellRangeAddress( shiftedRow + 1, lastRow, col, col));
+                            }
+                            firstCol = col + 1;
+                        }
+                        BlockShiftContext.insertRangeDown( reportsParserInfo.getBlockShiftContext(), sheet, blockEndRowIndex + 1, lastRow, firstCol);
+                        blockEndRowIndex = lastRow;
+                        insertedRowsByColumn.clear();
                     }
                     // 処理行に横に増えたセルを挿入する
                     if ( blockStartColIndex + collen + plusColNum - 1 < blockEndColIndex) {
