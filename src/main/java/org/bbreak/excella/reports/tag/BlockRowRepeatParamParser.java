@@ -148,7 +148,7 @@ public class BlockRowRepeatParamParser extends ReportsTagParser<Object[]> {
             }
 
             // パラメータ名に対応するデータ取得
-            Object[] paramInfos = getParamData( paramInfo, brTagName);
+            Object[] paramInfos = getRepeatParamData( paramInfo, brTagName);
             if ( paramInfos == null) {
                 return parsedReportInfo;
             }

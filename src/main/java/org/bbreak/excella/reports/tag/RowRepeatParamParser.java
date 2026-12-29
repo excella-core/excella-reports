@@ -185,7 +185,7 @@ public class RowRepeatParamParser extends ReportsTagParser<Object[]> {
                 // 置換する値を取得
                 ParamInfo paramInfo = reportsParserInfo.getParamInfo();
                 if ( paramInfo != null) {
-                    paramValues = getParamData( paramInfo, replaceParam);
+                    paramValues = getRepeatParamData( paramInfo, replaceParam);
                 }
             }
 

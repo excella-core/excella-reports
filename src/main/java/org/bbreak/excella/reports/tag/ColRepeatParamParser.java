@@ -167,7 +167,7 @@ public class ColRepeatParamParser extends ReportsTagParser<Object[]> {
             } else {
                 // 置換する値を取得
                 if ( paramInfo != null) {
-                    paramValues = getParamData( paramInfo, replaceParam);
+                    paramValues = getRepeatParamData( paramInfo, replaceParam);
                 }
             }
 

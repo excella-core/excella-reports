@@ -74,4 +74,21 @@ public abstract class ReportsTagParser<T> extends TagParser<ParsedReportInfo> {
         return ( T) paramInfo.getParam( getTag(), paramName);
     }
 
+    /**
+     * 繰り返しタグのパラメータを配列として取得する。
+     *
+     * @param paramInfo パラメータ情報
+     * @param paramName パラメータ名
+     * @return 繰り返しに使用する配列。未指定の場合は null
+     * @throws ClassCastException 値が Object[] に代入できない場合
+     */
+    Object[] getRepeatParamData( ParamInfo paramInfo, String paramName) {
+        Object value = getParamData( paramInfo, paramName);
+        if ( value != null && !(value instanceof Object[])) {
+            throw new ClassCastException( "繰り返しタグ " + getTag() + " のパラメータ「" + paramName
+                    + "」には Object[] を指定してください。実際の型は " + value.getClass().getTypeName() + " です。");
+        }
+        return ( Object[]) value;
+    }
+
 }
