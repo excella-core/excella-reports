@@ -33,6 +33,7 @@ import java.util.Date;
 import java.util.List;
 
 import org.apache.poi.EncryptedDocumentException;
+import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
@@ -243,7 +244,8 @@ public class BlockRowRepeatParamParserTest  extends ReportsWorkbookTest {
         results = parseSheet( parser, sheet3, reportsParserInfo);
         
         expectBeCells = new CellObject[] {new CellObject( 3, 3)};
-        expectAfCells = new CellObject[] {new CellObject( 20, 3)};
+        // #69 同じ行のRタグは各ブロックで最大の4行ずつ増える
+        expectAfCells = new CellObject[] {new CellObject( 14, 3)};
         checkResult( expectBeCells, expectAfCells, results);
         
         // 不要シートを削除
@@ -267,7 +269,8 @@ public class BlockRowRepeatParamParserTest  extends ReportsWorkbookTest {
         results = parseSheet( parser, sheet4, reportsParserInfo);
         
         expectBeCells = new CellObject[] {new CellObject( 3, 3)};
-        expectAfCells = new CellObject[] {new CellObject( 24, 3)};
+        // 別の行のRタグによる増加分（各2行）は加算する
+        expectAfCells = new CellObject[] {new CellObject( 18, 3)};
         checkResult( expectBeCells, expectAfCells, results);
         
         checkSheet( "Sheet4", sheet4, true);
@@ -835,6 +838,34 @@ public class BlockRowRepeatParamParserTest  extends ReportsWorkbookTest {
             // The last row height is not asserted because nested $R[] column splitting remains a separate issue.
             assertEquals( "Right-side cell was not shifted to C7", "*", sheet.getRow( 6).getCell( 2).getStringCellValue());
             checkSheet( expectedWorkbook, "child-row-expansion", sheet, true);
+        }
+    }
+
+    @Test
+    public void testIssue69ParallelRowRepeatsWithGapShiftFooterOnce() throws ParseException, IOException {
+        try ( Workbook workbook = WorkbookFactory.create( version.equals( "2007"))) {
+            Sheet sheet = workbook.createSheet( "parallel");
+            sheet.createRow( 0).createCell( 1).setCellValue( "$BR[]{details,fromCell=1:0,toCell=1:3}");
+            Row row = sheet.createRow( 1);
+            row.createCell( 2).setCellValue( "$R[]{items}");
+            row.createCell( 4).setCellValue( "$R[]{items}");
+            Row footer = sheet.createRow( 2);
+            for ( int col = 0; col <= 5; col++) {
+                footer.createCell( col).setCellValue( "footer" + col);
+            }
+
+            ParamInfo detail = new ParamInfo();
+            detail.addParam( RowRepeatParamParser.DEFAULT_TAG, "items", new Object[] {"a", "b", "c"});
+            ParamInfo paramInfo = new ParamInfo();
+            paramInfo.addParam( BlockRowRepeatParamParser.DEFAULT_TAG, "details", new ParamInfo[] {detail});
+
+            new BlockRowRepeatParamParser().parse( sheet, sheet.getRow( 0).getCell( 1), createReportsParserInfo( paramInfo, "parallel"));
+
+            assertEquals( 4, sheet.getLastRowNum());
+            assertEquals( "footer0", sheet.getRow( 2).getCell( 0).getStringCellValue());
+            for ( int col = 1; col <= 5; col++) {
+                assertEquals( "footer" + col, sheet.getRow( 4).getCell( col).getStringCellValue());
+            }
         }
     }
 
