@@ -150,7 +150,7 @@ public class BlockColRepeatParamParser extends ReportsTagParser<Object[]> {
             }
 
             // パラメータ名に対応するデータ取得
-            Object[] paramInfos = getParamData( paramInfo, bcTagname);
+            Object[] paramInfos = getRepeatParamData( paramInfo, bcTagname);
             if ( paramInfos == null) {
                 return parsedReportInfo;
             }

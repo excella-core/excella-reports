@@ -35,6 +35,7 @@ import org.junit.runners.Suite.SuiteClasses;
     ImageParamParserTest.class,
     RowRepeatParamParserTest.class,
     ColRepeatParamParserTest.class,
+    RepeatParamTypeTest.class,
     RemoveParamParserTest.class,
     SumParamParserTest.class,
     BlockColRepeatParamParserTest.class,
